@@ -1205,19 +1205,25 @@ def payout_referral(referral_user: User, referred_user: User):
 
 
 async def receive_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    message = update.message.text.strip()
+    effective_user = update.effective_user
+    effective_message = update.effective_message
+    if effective_user is None or effective_message is None or effective_message.text is None:
+        logger.warning("Ignoring text update without an effective user (update_id=%s)", update.update_id)
+        return
+
+    user_id = effective_user.id
+    message = effective_message.text.strip()
     bot_id = str(context.bot.id)
 
     # --- send message to other users --- #3
     if "#message_to_all:" in message:
         logger.warning(f"Message to all: {message}")
         with SessionLocal() as session:
-            res = session.execute(select(User).where(User.id == update.effective_user.id))
+            res = session.execute(select(User).where(User.id == user_id))
             user: User = res.scalar_one_or_none()
             if user is not None and user.is_super_admin:
                 user_ids = session.execute(
-                    select(User.id).where(User.id != update.effective_user.id)
+                    select(User.id).where(User.id != user_id)
                 ).scalars().all()
             else:
                 user_ids = []
@@ -1232,13 +1238,13 @@ async def receive_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if "#message_to_expired:" in message:
         logger.warning(f"Message to all: {message}")
         with SessionLocal() as session:
-            res = session.execute(select(User).where(User.id == update.effective_user.id))
+            res = session.execute(select(User).where(User.id == user_id))
             user: User = res.scalar_one_or_none()
             if user is not None and user.is_super_admin:
                 expired_user_ids = [
                     user_to_message.id
                     for user_to_message in session.execute(
-                        select(User).where(User.id != update.effective_user.id)
+                        select(User).where(User.id != user_id)
                     ).scalars().all()
                     if int(user_to_message.subscribed_expiry_at.timestamp()) < int(_now().timestamp())
                 ]
@@ -1255,11 +1261,11 @@ async def receive_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if "#pin_to_all:" in message:
         logger.warning(f"Pin to all: {message}")
         with SessionLocal() as session:
-            res = session.execute(select(User).where(User.id == update.effective_user.id))
+            res = session.execute(select(User).where(User.id == user_id))
             user: User = res.scalar_one_or_none()
             if user is not None and user.is_super_admin:
                 user_ids = session.execute(
-                    select(User.id).where(User.id != update.effective_user.id)
+                    select(User.id).where(User.id != user_id)
                 ).scalars().all()
             else:
                 user_ids = []
@@ -1287,22 +1293,22 @@ async def receive_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE)
         del pending_profile_edits[user_id]
 
         if len(message) < 25:
-            await update.message.reply_text("⚠️ That doesn't look like a valid wallet address.")
+            await effective_message.reply_text("⚠️ That doesn't look like a valid wallet address.")
             return
 
         try:
             with SessionLocal() as session:
 
-                res = session.execute(select(User).where(User.id == update.effective_user.id))
+                res = session.execute(select(User).where(User.id == user_id))
                 user: User = res.scalar_one_or_none()
 
                 if user is not None:
                     user.wallet_address = message
                     session.commit()
-            await update.message.reply_text("✅ Your wallet address has been updated.")
+            await effective_message.reply_text("✅ Your wallet address has been updated.")
         except Exception as e:
             logging.exception("Failed to update wallet")
-            await update.message.reply_text("⚠️ Failed to save your wallet address.")
+            await effective_message.reply_text("⚠️ Failed to save your wallet address.")
         return
 
     if pending_hash_edits.get(user_id):
@@ -1312,12 +1318,12 @@ async def receive_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE)
         BASE58_RE = re.compile(r'^[1-9A-HJ-NP-Za-km-z]{87,88}$')
 
         if not BASE58_RE.match(message.strip()):
-            await update.message.reply_text("⚠️ That doesn't look like a valid Solana transaction hash.")
+            await effective_message.reply_text("⚠️ That doesn't look like a valid Solana transaction hash.")
             return
 
         try:
             with SessionLocal() as session:
-                res = session.execute(select(User).where(User.id == update.effective_user.id))
+                res = session.execute(select(User).where(User.id == user_id))
                 user: User = res.scalar_one_or_none()
                 # Fast existence check
                 exists = session.execute(
@@ -1347,13 +1353,13 @@ async def receive_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     reply_text = "✅ Your transaction was checked successfully."
                 else:
                     reply_text = "⚠️ Failed to check transaction."
-            await update.message.reply_text(reply_text)
+            await effective_message.reply_text(reply_text)
         except Exception as e:
             logging.exception(f"Failed to check transaction {message}: {e}")
-            await update.message.reply_text("⚠️ Failed to check transaction.")
+            await effective_message.reply_text("⚠️ Failed to check transaction.")
         return
     # --- No context found ---
-    await update.message.reply_text("ℹ️ No pending action. Use a command or button to start editing.")
+    await effective_message.reply_text("ℹ️ No pending action. Use a command or button to start editing.")
 
 
 async def edit_wallet_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
